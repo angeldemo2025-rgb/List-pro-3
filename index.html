@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Inventario Pro</title>
+
+<style>
+:root{
+  --bg:#0f0f0f;
+  --card:#1e1e1e;
+  --text:#fff;
+  --primary:#2196f3;
+}
+body{margin:0;font-family:Arial;background:var(--bg);color:var(--text);}
+header{display:flex;gap:10px;padding:15px;background:var(--card);}
+.container{padding:15px;padding-bottom:120px;}
+
+.item{
+  position:relative;
+  background:var(--card);
+  padding:15px;
+  border-radius:16px;
+  margin-bottom:10px;
+}
+
+.actions{
+  position:absolute;
+  top:5px;
+  right:5px;
+  display:none;
+  gap:5px;
+}
+
+.item.active .actions{
+  display:flex;
+}
+
+.actions button{
+  border:none;
+  border-radius:8px;
+  padding:5px;
+}
+
+input,textarea{
+  width:100%;
+  margin-top:5px;
+  padding:8px;
+  border-radius:8px;
+  border:none;
+}
+
+.bottom-nav{
+  position:fixed;
+  bottom:0;width:100%;
+  display:flex;
+  justify-content:space-around;
+  background:var(--card);
+  padding:10px;
+}
+
+.fab{
+  position:fixed;
+  right:15px;
+  top:50%;
+}
+
+.btn{
+  width:60px;height:60px;
+  border-radius:50%;
+  background:var(--primary);
+  color:white;
+  font-size:28px;
+  border:none;
+}
+
+.popup{
+  position:fixed;
+  top:0;left:0;
+  width:100%;height:100%;
+  display:none;
+  justify-content:center;
+  align-items:center;
+  background:rgba(0,0,0,0.6);
+}
+.popup-content{
+  background:#222;
+  padding:20px;
+  border-radius:20px;
+  width:80%;
+}
+.popup-content button{
+  width:100%;
+  padding:12px;
+  margin:5px 0;
+}
+</style>
+</head>
+
+<body>
+
+<header>
+  <button onclick="volver()">⬅️</button>
+  <h2 id="titulo">Inventario</h2>
+</header>
+
+<div id="app" class="container"></div>
+
+<div class="fab">
+  <button class="btn" onclick="accionPrincipal()">+</button>
+</div>
+
+<div class="bottom-nav">
+  <button onclick="irListas()">📋</button>
+  <button onclick="irChecklist()">✅</button>
+  <button onclick="verReportes()">🔔</button>
+</div>
+
+<!-- compartir -->
+<div id="shareMenu" class="popup">
+  <div class="popup-content">
+    <button onclick="shareWhatsApp()">WhatsApp</button>
+    <button onclick="shareTelegram()">Telegram</button>
+    <button onclick="shareEmail()">Email</button>
+    <button onclick="copiarLink()">Copiar link</button>
+    <button onclick="cerrarShare()">Cerrar</button>
+  </div>
+</div>
+
+<input type="file" id="fileInput" accept="image/*" capture="environment" style="display:none">
+
+<script type="module">
+
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+import { getFirestore, doc, setDoc, deleteDoc, onSnapshot, collection, getDoc, addDoc } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+
+/* 🔥 FIREBASE COMPLETO */
+const firebaseConfig = {
+  apiKey: "AIzaSyBsTaAfbiYoe70_ekJ8r2uiJ7zfPT3CAwg",
+  authDomain: "inventario-v.firebaseapp.com",
+  projectId: "inventario-v",
+  storageBucket: "inventario-v.firebasestorage.app",
+  messagingSenderId: "1066060168140",
+  appId: "1:1066060168140:web:1c344698614c60efacbb69"
+};
+
+const appFirebase = initializeApp(firebaseConfig);
+const db = getFirestore(appFirebase);
+
+/* VARIABLES */
+let vista="listas";
+let listas=[];
+let checklist=[];
+let listaActual=null;
+let checklistActual=null;
+let historial=[];
+let modoFill=false;
+let indexFoto=null;
+let reportes=[];
+
+/* TIEMPO REAL */
+onSnapshot(collection(db,"lista"), snap=>{
+  listas=[];
+  snap.forEach(d=>listas.push(d.data()));
+  render();
+});
+
+onSnapshot(collection(db,"checklist"), snap=>{
+  checklist=[];
+  snap.forEach(d=>checklist.push(d.data()));
+  render();
+});
+
+/* NAV */
+window.irListas=()=>{vista="listas";render();}
+window.irChecklist=()=>{vista="checklist";render();}
+window.volver=()=>{vista=historial.pop()||"listas";render();};
+
+/* CREAR */
+window.accionPrincipal=async()=>{
+  if(vista==="listas"){
+    let n=prompt("Nombre lista");
+    if(!n)return;
+    let id=Date.now()+"";
+    await setDoc(doc(db,"lista",id),{id,nombre:n,articulos:[]});
+  }
+
+  if(vista==="checklist"){
+    let n=prompt("Nombre checklist");
+    if(!n)return;
+    let id=Date.now()+"";
+    await setDoc(doc(db,"checklist",id),{id,nombre:n,preguntas:[]});
+  }
+
+  if(vista==="detalle"){
+    listaActual.articulos.push({nombre:"",cantidad:""});
+    await setDoc(doc(db,"lista",listaActual.id),listaActual);
+  }
+
+  if(vista==="detalleChecklist"){
+    checklistActual.preguntas.push({texto:"",ok:false});
+    await setDoc(doc(db,"checklist",checklistActual.id),checklistActual);
+  }
+};
+
+/* LONG PRESS */
+function activarLongPress(el,callback){
+  let t;
+  el.addEventListener("touchstart",()=>{t=setTimeout(callback,600)});
+  el.addEventListener("touchend",()=>clearTimeout(t));
+}
+
+/* EDITAR / BORRAR */
+window.editarLista=async(i)=>{
+  let n=prompt("Editar",listas[i].nombre);
+  if(n) await setDoc(doc(db,"lista",listas[i].id),{...listas[i],nombre:n});
+};
+window.eliminarLista=async(i)=>{
+  if(confirm("Eliminar?")) await deleteDoc(doc(db,"lista",listas[i].id));
+};
+
+window.editarChecklist=async(i)=>{
+  let n=prompt("Editar",checklist[i].nombre);
+  if(n) await setDoc(doc(db,"checklist",checklist[i].id),{...checklist[i],nombre:n});
+};
+window.eliminarChecklist=async(i)=>{
+  if(confirm("Eliminar?")) await deleteDoc(doc(db,"checklist",checklist[i].id));
+};
+
+/* DETALLE LISTA */
+window.editarCantidad=async(el,i)=>{
+  listaActual.articulos[i].cantidad=el.value;
+  await setDoc(doc(db,"lista",listaActual.id),listaActual);
+};
+
+/* CHECKLIST */
+window.togglePregunta=async(i)=>{
+  checklistActual.preguntas[i].ok=!checklistActual.preguntas[i].ok;
+  await setDoc(doc(db,"checklist",checklistActual.id),checklistActual);
+};
+
+window.editarTexto=async(el,i)=>{
+  checklistActual.preguntas[i].texto=el.value;
+  await setDoc(doc(db,"checklist",checklistActual.id),checklistActual);
+};
+
+/* FOTO */
+window.abrirFoto=(i)=>{
+  indexFoto=i;
+  fileInput.click();
+};
+
+fileInput.addEventListener("change",e=>{
+  const file=e.target.files[0];
+  if(!file)return;
+
+  const reader=new FileReader();
+  reader.onload=async()=>{
+    checklistActual.preguntas[indexFoto].img=reader.result;
+    await setDoc(doc(db,"checklist",checklistActual.id),checklistActual);
+  };
+  reader.readAsDataURL(file);
+});
+
+/* SHARE */
+window.abrirCompartir=()=>shareMenu.style.display="flex";
+window.cerrarShare=()=>shareMenu.style.display="none";
+
+function getLink(id){
+  return location.origin+location.pathname+"#lista="+id;
+}
+
+window.shareWhatsApp=()=>window.open("https://wa.me/?text="+getLink(listaActual?.id||""));
+window.shareTelegram=()=>window.open("https://t.me/share/url?url="+getLink(listaActual?.id||""));
+window.shareEmail=()=>window.open("mailto:?body="+getLink(listaActual?.id||""));
+window.copiarLink=()=>navigator.clipboard.writeText(getLink(listaActual?.id||""));
+
+/* REPORTES */
+window.enviarReporte=async()=>{
+  await addDoc(collection(db,"reportes"),{nombre:listaActual.nombre,articulos:listaActual.articulos,fecha:new Date().toLocaleString()});
+};
+
+window.verReportes=async()=>{
+  vista="reportes";
+  let snap=await getDocs(collection(db,"reportes"));
+  reportes=[];
+  snap.forEach(d=>reportes.push(d.data()));
+  render();
+};
+
+/* RENDER */
+function render(){
+
+  let html="";
+
+  if(vista==="listas"){
+    listas.forEach((l,i)=>{
+      html+=`
+      <div class="item" id="l${i}">
+        ${l.nombre}
+        <div class="actions">
+          <button onclick="editarLista(${i})">✏️</button>
+          <button onclick="eliminarLista(${i})">❌</button>
+        </div>
+      </div>`;
+    });
+  }
+
+  if(vista==="checklist"){
+    checklist.forEach((c,i)=>{
+      html+=`
+      <div class="item" id="c${i}">
+        ${c.nombre}
+        <div class="actions">
+          <button onclick="editarChecklist(${i})">✏️</button>
+          <button onclick="eliminarChecklist(${i})">❌</button>
+        </div>
+      </div>`;
+    });
+  }
+
+  app.innerHTML=html;
+
+  listas.forEach((_,i)=>{
+    let el=document.getElementById("l"+i);
+    activarLongPress(el,()=>el.classList.toggle("active"));
+  });
+
+  checklist.forEach((_,i)=>{
+    let el=document.getElementById("c"+i);
+    activarLongPress(el,()=>el.classList.toggle("active"));
+  });
+}
+
+</script>
+
+</body>
+</html>
